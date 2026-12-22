@@ -126,8 +126,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for how to submit changes. The [documenta
 
 Academico is fully open source: every feature is in this repository, under the MIT license, and there is no paid edition with extra features. You can self-host it for free.
 
-A [hosted version](https://academico-sis.github.io/www/#open-source) is also offered, for schools that prefer not to run a server. It sells the service around the software (hosting, setup, data migration, backups, updates and support), not the software itself. Even though the pricing is calculated to cover the hosting costs, the small margin that is generated from the SaaS revenue help funds the maintenance of this project.
-
 ## Hosting in production
 
 `docker-compose.yml` is meant for development. Production runs the image built from the same `Dockerfile`, published on Docker Hub as [`academicosis/academico`](https://hub.docker.com/r/academicosis/academico). The documentation explains how to [serve several institutions from one install](docs/hosting/multi-tenancy.md), including behind Traefik, and how to [upgrade from a Backpack version](docs/hosting/upgrading-from-backpack.md) (before 2026).
