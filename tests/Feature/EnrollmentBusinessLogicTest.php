@@ -1,0 +1,142 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Attendance;
+use App\Models\Course;
+use App\Models\Enrollment;
+use App\Models\Event;
+use App\Models\Result;
+use App\Models\ResultType;
+use App\Models\Student;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class EnrollmentBusinessLogicTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        \DB::table('enrollment_status_types')->insert([
+            ['id' => 1, 'name' => json_encode(['fr' => 'Pending'])],
+            ['id' => 2, 'name' => json_encode(['fr' => 'Paid'])],
+            ['id' => 3, 'name' => json_encode(['fr' => 'Cancelled'])],
+        ]);
+
+        \DB::table('attendance_types')->insert([
+            ['id' => 1, 'name' => json_encode(['fr' => 'Present'])],
+            ['id' => 2, 'name' => json_encode(['fr' => 'Late'])],
+            ['id' => 3, 'name' => json_encode(['fr' => 'Absent - Justified'])],
+            ['id' => 4, 'name' => json_encode(['fr' => 'Absent - Unjustified'])],
+        ]);
+    }
+
+    public function test_noresult_scope_returns_enrollments_without_result(): void
+    {
+        $enrollmentWithoutResult = Enrollment::factory()->create();
+        $enrollmentWithResult = Enrollment::factory()->create();
+
+        // Create a result for one enrollment
+        Result::create([
+            'enrollment_id' => $enrollmentWithResult->id,
+            'result_type_id' => ResultType::factory()->create()->id,
+        ]);
+
+        $noresult = Enrollment::noresult()->pluck('id');
+
+        $this->assertTrue($noresult->contains($enrollmentWithoutResult->id));
+        $this->assertFalse($noresult->contains($enrollmentWithResult->id));
+    }
+
+    public function test_period_scope_filters_by_course_period(): void
+    {
+        $course1 = Course::factory()->create();
+        $course2 = Course::factory()->create();
+
+        $enrollment1 = Enrollment::factory()->create(['course_id' => $course1->id]);
+        $enrollment2 = Enrollment::factory()->create(['course_id' => $course2->id]);
+
+        $filtered = Enrollment::period($course1->period_id)->pluck('id');
+
+        $this->assertTrue($filtered->contains($enrollment1->id));
+        $this->assertFalse($filtered->contains($enrollment2->id));
+    }
+
+    public function test_attendance_ratio_calculation(): void
+    {
+        $course = Course::factory()->create();
+        $student = Student::factory()->create();
+
+        $enrollment = Enrollment::create([
+            'student_id' => $student->id,
+            'course_id' => $course->id,
+            'status_id' => 1,
+        ]);
+
+        // Create events and attendance records
+        $events = [];
+        for ($i = 0; $i < 4; $i++) {
+            $events[] = Event::factory()->create([
+                'course_id' => $course->id,
+                'start' => now()->addDays($i + 10)->toDateTimeString(),
+                'end' => now()->addDays($i + 10)->addHour()->toDateTimeString(),
+            ]);
+        }
+
+        // Present, Late, Justified Absence, Unjustified Absence
+        Attendance::create(['student_id' => $student->id, 'event_id' => $events[0]->id, 'attendance_type_id' => 1]);
+        Attendance::create(['student_id' => $student->id, 'event_id' => $events[1]->id, 'attendance_type_id' => 2]);
+        Attendance::create(['student_id' => $student->id, 'event_id' => $events[2]->id, 'attendance_type_id' => 3]);
+        Attendance::create(['student_id' => $student->id, 'event_id' => $events[3]->id, 'attendance_type_id' => 4]);
+
+        // Ratio = (1 present + 0.75 late) / 4 total = 1.75/4 = 43.75 → 44 (rounded)
+        $this->assertEquals(44, $enrollment->fresh()->attendance_ratio);
+    }
+
+    public function test_absence_count_sums_justified_and_unjustified(): void
+    {
+        $course = Course::factory()->create();
+        $student = Student::factory()->create();
+
+        $enrollment = Enrollment::create([
+            'student_id' => $student->id,
+            'course_id' => $course->id,
+            'status_id' => 1,
+        ]);
+
+        $event1 = Event::factory()->create([
+            'course_id' => $course->id,
+            'start' => now()->addDays(10)->toDateTimeString(),
+            'end' => now()->addDays(10)->addHour()->toDateTimeString(),
+        ]);
+        $event2 = Event::factory()->create([
+            'course_id' => $course->id,
+            'start' => now()->addDays(11)->toDateTimeString(),
+            'end' => now()->addDays(11)->addHour()->toDateTimeString(),
+        ]);
+        $event3 = Event::factory()->create([
+            'course_id' => $course->id,
+            'start' => now()->addDays(12)->toDateTimeString(),
+            'end' => now()->addDays(12)->addHour()->toDateTimeString(),
+        ]);
+
+        Attendance::create(['student_id' => $student->id, 'event_id' => $event1->id, 'attendance_type_id' => 1]); // Present
+        Attendance::create(['student_id' => $student->id, 'event_id' => $event2->id, 'attendance_type_id' => 3]); // Justified
+        Attendance::create(['student_id' => $student->id, 'event_id' => $event3->id, 'attendance_type_id' => 4]); // Unjustified
+
+        $this->assertEquals(2, $enrollment->fresh()->absence_count);
+    }
+
+    public function test_price_falls_back_to_course_price(): void
+    {
+        $course = Course::factory()->create(['price' => 150]);
+        $enrollment = Enrollment::factory()->create([
+            'course_id' => $course->id,
+        ]);
+
+        $this->assertEquals(150, $enrollment->price);
+    }
+}
